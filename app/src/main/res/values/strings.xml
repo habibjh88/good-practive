@@ -2,9 +2,5 @@
 <resources>
     <string name="app_name">Good Practice</string>
     <string name="accessibility_label">Good Practice blocker</string>
-    <!-- "Good Practice guard" is matched by BlockerService to protect this page during a lock. -->
-    <string name="accessibility_description">Good Practice guard. Closes the apps you scheduled to block (for example YouTube at night) and protects locked schedules. It reads only which app is on screen. Nothing leaves your phone.</string>
-    <string name="admin_label">Good Practice shield</string>
-    <!-- "Good Practice shield" is matched (avoid the word "uninstall" here: the guard reacts to it) by BlockerService to protect deactivation during a lock. -->
-    <string name="admin_description">Good Practice shield. Stops this app from being removed while a block schedule is locked.</string>
+    <string name="accessibility_description">Closes the apps you scheduled to block, for example YouTube at night. It reads only which app is on screen. Nothing leaves your phone.</string>
 </resources>

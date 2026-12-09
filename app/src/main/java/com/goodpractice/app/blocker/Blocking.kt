@@ -1,6 +1,6 @@
 package com.goodpractice.app.blocker
 
-import android.app.admin.DevicePolicyManager
+import android.os.SystemClock
 import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
@@ -20,14 +20,9 @@ object Blocking {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
     }
 
-    fun adminComponent(context: Context) = ComponentName(context, AdminReceiver::class.java)
-
-    fun isAdminActive(context: Context): Boolean =
-        context.getSystemService(DevicePolicyManager::class.java).isAdminActive(adminComponent(context))
-
-    fun removeAdmin(context: Context): Boolean {
-        if (Store.anyLockActive()) return false
-        context.getSystemService(DevicePolicyManager::class.java).removeActiveAdmin(adminComponent(context))
-        return true
+    /** True when the service has done something in the last 60 s (it checks every 15 s). */
+    fun isServiceAlive(): Boolean {
+        val last = BlockerService.lastAlive
+        return last > 0 && SystemClock.elapsedRealtime() - last < 60_000
     }
 }

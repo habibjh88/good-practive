@@ -71,17 +71,22 @@ fun PlansScreen() {
     )
 
     Box(Modifier.fillMaxSize()) {
-        if (sorted.isEmpty()) {
-            Text(
-                "No plans yet.\nTap + to add one, e.g. \"Study\" at 7:00 PM.",
-                Modifier.align(Alignment.Center).padding(32.dp),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-        }
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(key = "daily") { DailyListSection() }
+            item(key = "plans-header") {
+                Column(Modifier.padding(top = 8.dp)) {
+                    Text("Reminders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (sorted.isEmpty()) {
+                        Text(
+                            "One-time or daily reminders. Tap + to add one, e.g. \"Study\" at 7:00 PM.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
             items(sorted, key = { it.id }) { plan ->
                 PlanCard(
                     plan = plan,

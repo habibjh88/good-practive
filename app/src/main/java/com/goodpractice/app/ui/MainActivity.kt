@@ -1,6 +1,7 @@
 package com.goodpractice.app.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.goodpractice.app.reminders.DailyList
 import com.goodpractice.app.reminders.Reminders
 
 class MainActivity : ComponentActivity() {
@@ -38,7 +41,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Reminders.restoreAll(this)
+        DailyList.check(this, fromAlarm = false)
+        Nav.handle(intent)
         setContent { AppTheme { MainScreen() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Nav.handle(intent)
     }
 }
 
@@ -50,6 +60,13 @@ private fun MainScreen() {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val resumeTick = rememberResumeTick()
+    val openPlans by Nav.openPlansTab.collectAsStateWithLifecycle()
+    LaunchedEffect(openPlans) {
+        if (openPlans) {
+            tab = 0
+            Nav.openPlansTab.value = false
+        }
+    }
 
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {

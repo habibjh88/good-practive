@@ -3,7 +3,6 @@ package com.goodpractice.app.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlarmManager
-import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -42,7 +41,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.goodpractice.app.blocker.Blocking
-import com.goodpractice.app.data.Store
 import com.goodpractice.app.reminders.Notifier
 
 @Composable
@@ -57,7 +55,6 @@ fun SetupScreen(resumeTick: Int) {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     }
     val serviceOk = remember(key) { Blocking.isServiceEnabled(context) }
-    val adminOk = remember(key) { Blocking.isAdminActive(context) }
     val batteryOk = remember(key) {
         context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
     }
@@ -95,28 +92,6 @@ fun SetupScreen(resumeTick: Int) {
             action = "Open",
         ) { open(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         SetupItem(
-            title = "Uninstall shield",
-            body = "While a schedule is locked, the app can't be uninstalled without first switching this off, " +
-                "and that page is closed during the lock.",
-            ok = adminOk,
-            action = if (adminOk) "Turn off" else "Turn on",
-            showActionWhenOk = true,
-        ) {
-            if (adminOk) {
-                if (!Blocking.removeAdmin(context)) {
-                    Toast.makeText(context, "A schedule is locked. You can't turn this off yet.", Toast.LENGTH_SHORT).show()
-                }
-                localTick++
-            } else {
-                open(
-                    context,
-                    Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                        .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, Blocking.adminComponent(context))
-                        .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Protects your locked block schedules from being removed."),
-                )
-            }
-        }
-        SetupItem(
             title = "Battery: unrestricted",
             body = "Stops Android (especially Xiaomi, Oppo, Vivo, Samsung) from killing reminders and the blocker. " +
                 "Also allow \"Autostart\" in your phone's settings if it has that option.",
@@ -126,12 +101,6 @@ fun SetupScreen(resumeTick: Int) {
         OutlinedButton(onClick = {
             open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
         }) { Text("App info") }
-        if (Store.anyLockActive()) {
-            Text(
-                "A schedule is locked: this app's App info, accessibility and uninstall pages close automatically until it ends.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
     }
 }
 

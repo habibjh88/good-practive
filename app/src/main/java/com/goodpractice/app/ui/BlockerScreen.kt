@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,7 +94,6 @@ fun BlockerScreen(resumeTick: Int, openSetup: () -> Unit) {
 
     var editing by remember { mutableStateOf<BlockRule?>(null) }
     var creating by remember { mutableStateOf(false) }
-    var locking by remember { mutableStateOf<BlockRule?>(null) }
     var deleting by remember { mutableStateOf<BlockRule?>(null) }
 
     Box(Modifier.fillMaxSize()) {
@@ -105,14 +103,15 @@ fun BlockerScreen(resumeTick: Int, openSetup: () -> Unit) {
         ) {
             if (!serviceOn) {
                 item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Warning, null)
-                            Spacer(Modifier.width(12.dp))
-                            Text("Blocking is off. Turn on the accessibility permission in Setup.", Modifier.weight(1f))
-                            TextButton(onClick = openSetup) { Text("Setup") }
-                        }
-                    }
+                    WarningCard("Blocking is off. Turn on the accessibility permission in Setup.", openSetup)
+                }
+            } else if (!Blocking.isServiceAlive()) {
+                item {
+                    WarningCard(
+                        "Blocking is switched on, but Android has stopped it. In Setup, set Battery to " +
+                            "Unrestricted (and allow Autostart), then switch the accessibility permission off and on again.",
+                        openSetup,
+                    )
                 }
             }
             if (rules.isEmpty()) {
@@ -128,13 +127,8 @@ fun BlockerScreen(resumeTick: Int, openSetup: () -> Unit) {
                 RuleCard(
                     rule = rule,
                     now = now,
-                    onToggle = { on ->
-                        if (!Store.upsertRule(rule.copy(enabled = on))) toast(context, "Locked. You can't turn it off yet.")
-                    },
+                    onToggle = { on -> Store.upsertRule(rule.copy(enabled = on)) },
                     onEdit = { editing = rule },
-                    onLock = {
-                        if (!serviceOn) toast(context, "Turn on the accessibility permission first.") else locking = rule
-                    },
                     onDelete = { deleting = rule },
                 )
             }
@@ -150,16 +144,11 @@ fun BlockerScreen(resumeTick: Int, openSetup: () -> Unit) {
             initial = editing,
             onDismiss = { creating = false; editing = null },
             onSave = { rule ->
-                if (Store.upsertRule(rule)) {
-                    creating = false; editing = null
-                } else {
-                    toast(context, "Locked. You can only add apps.")
-                }
+                Store.upsertRule(rule)
+                creating = false; editing = null
             },
         )
     }
-
-    locking?.let { rule -> LockDialog(rule, onDismiss = { locking = null }) }
 
     deleting?.let { rule ->
         AlertDialog(
@@ -168,7 +157,7 @@ fun BlockerScreen(resumeTick: Int, openSetup: () -> Unit) {
             text = { Text("\"${rule.name}\" will stop blocking.") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (!Store.deleteRule(rule.id)) toast(context, "Locked. You can't delete it yet.")
+                    Store.deleteRule(rule.id)
                     deleting = null
                 }) { Text("Delete") }
             },
@@ -183,11 +172,9 @@ private fun RuleCard(
     now: Long,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
-    onLock: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
-    val locked = rule.isLocked(now)
     val blockingNow = remember(rule, now) { rule.isBlockingNow() }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
@@ -204,89 +191,21 @@ private fun RuleCard(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Switch(checked = rule.enabled, onCheckedChange = onToggle, enabled = !locked)
-            }
-            if (locked) {
-                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Lock, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Locked until ${Fmt.dateTime(context, rule.lockedUntil)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+                Switch(checked = rule.enabled, onCheckedChange = onToggle)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = onLock, enabled = rule.enabled) {
-                    Icon(Icons.Default.Lock, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (locked) "Extend lock" else "Lock")
-                }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = if (locked) "Add apps" else "Edit") }
-                IconButton(onClick = onDelete, enabled = !locked) { Icon(Icons.Default.Delete, contentDescription = "Delete") }
+                IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
+                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete") }
             }
         }
     }
-}
-
-@Composable
-private fun LockDialog(rule: BlockRule, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var daysText by remember { mutableStateOf("10") }
-    val days = daysText.toIntOrNull()
-    val valid = days != null && days in 1..BlockRule.MAX_LOCK_DAYS
-    val adminOn = remember { Blocking.isAdminActive(context) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Lock, null) },
-        title = { Text(if (rule.isLocked()) "Extend lock" else "Lock this schedule") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "For the chosen number of days you will NOT be able to turn off, change the times of, " +
-                        "remove apps from, or delete \"${rule.name}\". You can still add more apps. " +
-                        "This app's own permission pages will also be closed while the lock lasts. " +
-                        "There is no undo.",
-                )
-                OutlinedTextField(
-                    value = daysText,
-                    onValueChange = { v -> daysText = v.filter(Char::isDigit).take(2) },
-                    label = { Text("Days (1–${BlockRule.MAX_LOCK_DAYS})") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = !valid,
-                )
-                if (!adminOn) {
-                    Text(
-                        "Tip: turn on \"Uninstall shield\" in Setup first, so the app can't simply be uninstalled.",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = valid, onClick = {
-                val base = maxOf(System.currentTimeMillis(), rule.lockedUntil)
-                val until = base + days!! * DAY_MS
-                if (Store.upsertRule(rule.copy(enabled = true, lockedUntil = until))) {
-                    toast(context, "Locked until ${Fmt.dateTime(context, until)}")
-                }
-                onDismiss()
-            }) { Text("Lock") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RuleEditor(initial: BlockRule?, onDismiss: () -> Unit, onSave: (BlockRule) -> Unit) {
     val context = LocalContext.current
-    val locked = initial?.isLocked() == true
-    val lockedPackages = if (locked) initial!!.packages.toSet() else emptySet()
 
     var name by remember { mutableStateOf(initial?.name ?: "Night block") }
     var startMin by remember { mutableIntStateOf(initial?.startMin ?: (19 * 60)) }
@@ -314,7 +233,7 @@ private fun RuleEditor(initial: BlockRule?, onDismiss: () -> Unit, onSave: (Bloc
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(if (initial == null) "New schedule" else if (locked) "Add apps (locked)" else "Edit schedule") },
+                    title = { Text(if (initial == null) "New schedule" else "Edit schedule") },
                     navigationIcon = { IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Close") } },
                     actions = {
                         TextButton(onClick = {
@@ -332,7 +251,6 @@ private fun RuleEditor(initial: BlockRule?, onDismiss: () -> Unit, onSave: (Bloc
                                         startMin = startMin,
                                         endMin = endMin,
                                         enabled = initial?.enabled ?: true,
-                                        lockedUntil = initial?.lockedUntil ?: 0L,
                                     ),
                                 )
                             }
@@ -355,11 +273,11 @@ private fun RuleEditor(initial: BlockRule?, onDismiss: () -> Unit, onSave: (Bloc
                     Text("Block every day", style = MaterialTheme.typography.labelLarge)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("From")
-                        OutlinedButton(enabled = !locked, onClick = {
+                        OutlinedButton(onClick = {
                             pickTime(context, startMin / 60, startMin % 60) { h, m -> startMin = h * 60 + m }
                         }) { Text(Fmt.minutes(context, startMin)) }
                         Text("to")
-                        OutlinedButton(enabled = !locked, onClick = {
+                        OutlinedButton(onClick = {
                             pickTime(context, endMin / 60, endMin % 60) { h, m -> endMin = h * 60 + m }
                         }) { Text(Fmt.minutes(context, endMin)) }
                     }
@@ -398,12 +316,11 @@ private fun RuleEditor(initial: BlockRule?, onDismiss: () -> Unit, onSave: (Bloc
                     }
                 }
                 items(shown, key = { it.pkg }) { app ->
-                    val mustKeep = app.pkg in lockedPackages
                     Column {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !mustKeep) {
+                            .clickable {
                                 selected = if (app.pkg in selected) selected - app.pkg else selected + app.pkg
                             }
                             .padding(vertical = 4.dp),
@@ -411,7 +328,6 @@ private fun RuleEditor(initial: BlockRule?, onDismiss: () -> Unit, onSave: (Bloc
                     ) {
                         Checkbox(
                             checked = app.pkg in selected,
-                            enabled = !mustKeep,
                             onCheckedChange = { on -> selected = if (on) selected + app.pkg else selected - app.pkg },
                         )
                         Column(Modifier.weight(1f)) {
@@ -457,3 +373,15 @@ private fun labelFor(context: Context, pkg: String): String = try {
 }
 
 private fun toast(context: Context, msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+@Composable
+private fun WarningCard(text: String, openSetup: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Warning, null)
+            Spacer(Modifier.width(12.dp))
+            Text(text, Modifier.weight(1f))
+            TextButton(onClick = openSetup) { Text("Setup") }
+        }
+    }
+}

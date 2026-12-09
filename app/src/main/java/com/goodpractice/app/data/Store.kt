@@ -12,12 +12,19 @@ object Store {
     private const val KEY_PLANS = "plans"
     private const val KEY_RULES = "rules"
     private const val KEY_NEXT_ID = "next_id"
+    private const val KEY_DAILY = "daily"
+    private const val KEY_DAY_SETTINGS = "day_settings"
+    private const val KEY_DAILY_LAST_CHECK = "daily_last_check"
 
     private lateinit var prefs: SharedPreferences
     private val _plans = MutableStateFlow<List<Plan>>(emptyList())
     private val _rules = MutableStateFlow<List<BlockRule>>(emptyList())
     val plans: StateFlow<List<Plan>> = _plans
     val rules: StateFlow<List<BlockRule>> = _rules
+    private val _daily = MutableStateFlow<List<DailyItem>>(emptyList())
+    private val _daySettings = MutableStateFlow(DaySettings())
+    val daily: StateFlow<List<DailyItem>> = _daily
+    val daySettings: StateFlow<DaySettings> = _daySettings
 
     @Synchronized
     fun init(context: Context) {
@@ -25,6 +32,8 @@ object Store {
         prefs = context.applicationContext.getSharedPreferences("store", Context.MODE_PRIVATE)
         _plans.value = readPlans()
         _rules.value = readRules()
+        _daily.value = readDaily()
+        _daySettings.value = readDaySettings()
     }
 
     @Synchronized
@@ -51,34 +60,85 @@ object Store {
 
     fun rule(id: Int): BlockRule? = _rules.value.firstOrNull { it.id == id }
 
-    /**
-     * Saves a rule. A locked rule may only become stricter: stay enabled, keep its times,
-     * keep every app (new apps may be added) and keep or extend its lock.
-     * @return false if the change was refused.
-     */
     @Synchronized
-    fun upsertRule(rule: BlockRule): Boolean {
-        val old = rule(rule.id)
-        if (old != null && old.isLocked()) {
-            val stricter = rule.enabled &&
-                rule.startMin == old.startMin &&
-                rule.endMin == old.endMin &&
-                rule.packages.containsAll(old.packages) &&
-                rule.lockedUntil >= old.lockedUntil
-            if (!stricter) return false
+    fun upsertRule(rule: BlockRule) = saveRules(_rules.value.filterNot { it.id == rule.id } + rule)
+
+    @Synchronized
+    fun deleteRule(id: Int) = saveRules(_rules.value.filterNot { it.id == id })
+
+    // ---- Daily list ----
+
+    @Synchronized
+    fun upsertDaily(item: DailyItem) = saveDaily(_daily.value.filterNot { it.id == item.id } + item)
+
+    @Synchronized
+    fun deleteDaily(id: Int) = saveDaily(_daily.value.filterNot { it.id == id })
+
+    @Synchronized
+    fun saveDaySettings(settings: DaySettings) {
+        val json = JSONObject().apply {
+            put("mode", settings.mode.name)
+            put("fixedMin", settings.fixedMin)
+            put("lat", settings.lat ?: JSONObject.NULL)
+            put("lon", settings.lon ?: JSONObject.NULL)
         }
-        saveRules(_rules.value.filterNot { it.id == rule.id } + rule)
-        return true
+        prefs.edit().putString(KEY_DAY_SETTINGS, json.toString()).commit()
+        _daySettings.value = settings
     }
 
-    @Synchronized
-    fun deleteRule(id: Int): Boolean {
-        if (rule(id)?.isLocked() == true) return false
-        saveRules(_rules.value.filterNot { it.id == id })
-        return true
+    var dailyLastCheck: Long
+        get() = prefs.getLong(KEY_DAILY_LAST_CHECK, 0L)
+        set(value) { prefs.edit().putLong(KEY_DAILY_LAST_CHECK, value).commit() }
+
+    private fun saveDaily(list: List<DailyItem>) {
+        val arr = JSONArray()
+        list.forEach { d ->
+            arr.put(JSONObject().apply {
+                put("id", d.id); put("title", d.title); put("note", d.note)
+                put("remindMin", d.remindMin ?: JSONObject.NULL)
+                put("doneKey", d.doneKey ?: JSONObject.NULL)
+                put("attachments", JSONArray().apply {
+                    d.attachments.forEach { a ->
+                        put(JSONObject().apply { put("file", a.file); put("name", a.name); put("mime", a.mime) })
+                    }
+                })
+            })
+        }
+        prefs.edit().putString(KEY_DAILY, arr.toString()).commit()
+        _daily.value = list
     }
 
-    fun anyLockActive(now: Long = System.currentTimeMillis()) = _rules.value.any { it.isLocked(now) }
+    private fun readDaily(): List<DailyItem> = parseArray(KEY_DAILY) { o ->
+        DailyItem(
+            id = o.getInt("id"),
+            title = o.getString("title"),
+            note = o.optString("note"),
+            remindMin = if (o.isNull("remindMin")) null else o.getInt("remindMin").coerceIn(0, 1439),
+            doneKey = if (o.isNull("doneKey")) null else o.getString("doneKey"),
+            attachments = o.optJSONArray("attachments")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    val a = arr.optJSONObject(i) ?: return@mapNotNull null
+                    Attachment(a.optString("file"), a.optString("name"), a.optString("mime"))
+                        .takeIf { Attachments.isValidFileName(it.file) }
+                }
+            }.orEmpty(),
+        )
+    }
+
+    private fun readDaySettings(): DaySettings {
+        val raw = prefs.getString(KEY_DAY_SETTINGS, null) ?: return DaySettings()
+        return runCatching {
+            val o = JSONObject(raw)
+            val lat = if (o.isNull("lat")) null else o.getDouble("lat").takeIf { it in -90.0..90.0 }
+            val lon = if (o.isNull("lon")) null else o.getDouble("lon").takeIf { it in -180.0..180.0 }
+            DaySettings(
+                mode = runCatching { CutoffMode.valueOf(o.getString("mode")) }.getOrDefault(CutoffMode.SUNSET),
+                fixedMin = o.optInt("fixedMin", 4 * 60).coerceIn(0, 1439),
+                lat = if (lat != null && lon != null) lat else null,
+                lon = if (lat != null && lon != null) lon else null,
+            )
+        }.getOrDefault(DaySettings())
+    }
 
     // ---- JSON ----
 
@@ -117,7 +177,7 @@ object Store {
                 put("id", r.id); put("name", r.name)
                 put("packages", JSONArray(r.packages))
                 put("startMin", r.startMin); put("endMin", r.endMin)
-                put("enabled", r.enabled); put("lockedUntil", r.lockedUntil)
+                put("enabled", r.enabled)
             })
         }
         prefs.edit().putString(KEY_RULES, arr.toString()).commit()
@@ -133,7 +193,6 @@ object Store {
             startMin = o.getInt("startMin").coerceIn(0, 1439),
             endMin = o.getInt("endMin").coerceIn(0, 1439),
             enabled = o.getBoolean("enabled"),
-            lockedUntil = o.optLong("lockedUntil"),
         )
     }
 

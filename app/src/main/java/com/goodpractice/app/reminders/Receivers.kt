@@ -27,7 +27,12 @@ class AlarmReceiver : BroadcastReceiver() {
 /** The user swiped the notification away (possible on Android 14+). Put it back while the plan still rings. */
 class DismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val plan = Store.plan(intent.getIntExtra(AlarmReceiver.EXTRA_ID, -1)) ?: return
+        val id = intent.getIntExtra(AlarmReceiver.EXTRA_ID, -1)
+        if (id == DailyList.NOTIFICATION_ID) {
+            DailyList.refresh(context, alert = false)
+            return
+        }
+        val plan = Store.plan(id) ?: return
         if (plan.ringing) Notifier.show(context, plan, silent = true)
     }
 }
@@ -38,7 +43,10 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED -> Reminders.restoreAll(context)
+            Intent.ACTION_TIMEZONE_CHANGED -> {
+                Reminders.restoreAll(context)
+                DailyList.check(context, fromAlarm = false)
+            }
         }
     }
 }
